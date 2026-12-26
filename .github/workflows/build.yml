@@ -66,6 +66,18 @@ jobs:
     - name: Test Docker image
       run: |
         ./tools/run_tests
+    - name: Build Ubuntu 26.04 Docker image for tests
+      uses: docker/build-push-action@v2
+      with:
+        file: Dockerfile.ubuntu-26.04
+        context: .
+        load: true
+        tags: p4lang/third-party:test-ubuntu-26.04
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+    - name: Test Ubuntu 26.04 Docker image
+      run: |
+        ./tools/run_tests p4lang/third-party:test-ubuntu-26.04 thrift google.protobuf grpc
     - name: Build and push to Docker if needed
       if: ${{ github.repository == 'p4lang/third-party' && github.ref_name == 'main' && github.event_name != 'pull_request' }}
       uses: docker/build-push-action@v2
