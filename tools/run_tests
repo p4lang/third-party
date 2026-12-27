@@ -1,11 +1,51 @@
 #!/bin/bash
 THIRD_PARTY_IMAGE=${1:-p4lang/third-party:latest}
+if [ "$#" -gt 0 ]; then
+  shift
+fi
+PYTHON_IMPORTS=("$@")
+if [ "${#PYTHON_IMPORTS[@]}" -eq 0 ]; then
+  PYTHON_IMPORTS=(thrift)
+fi
 
 EXIT_STATUS=0
-function test_python_import() {
-  echo "- Checking 'import $1'..."
-  docker run $THIRD_PARTY_IMAGE python -c "import $1"
-  if [ $? -eq 0 ]; then
+function test_python_environment() {
+  local user=$1
+  shift
+  local -a user_args=()
+  if [ "$user" = "non-root" ]; then
+    user_args+=(--user 65534:65534)
+  fi
+  echo "- Checking Python environment as $user..."
+  if docker run --rm --env PYTHONPATH=/invalid "${user_args[@]}" \
+      "$THIRD_PARTY_IMAGE" env -u PYTHONPATH python3 -c '
+import importlib
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+venv = pathlib.Path("/opt/venv").resolve()
+assert pathlib.Path(sys.prefix).resolve() == venv
+assert os.environ["PATH"].split(os.pathsep)[0] == str(venv / "bin")
+assert shutil.which("python3") == str(venv / "bin" / "python3")
+assert os.environ["VIRTUAL_ENV"] == "/opt/venv"
+assert os.environ["UV_PROJECT_ENVIRONMENT"] == "/opt/venv"
+assert "PYTHONPATH" not in os.environ
+if os.geteuid() != 0:
+    assert os.environ.get("HOME") != "/root"
+assert pathlib.Path(shutil.which("uv")).resolve() == pathlib.Path(
+    "/usr/local/bin/uv"
+)
+assert subprocess.check_output(["uv", "--version"], text=True).startswith(
+    "uv 0.11.7"
+)
+for module_name in sys.argv[1:]:
+    module = importlib.import_module(module_name)
+    assert pathlib.Path(module.__file__).resolve().is_relative_to(venv)
+' "${PYTHON_IMPORTS[@]}"
+  then
     echo "  - PASS"
   else
     echo "  - FAIL"
@@ -13,8 +53,6 @@ function test_python_import() {
   fi
 }
 
-echo "--> docker run $THIRD_PARTY_IMAGE cat $HOME/.bashrc:"
-docker run $THIRD_PARTY_IMAGE bash -c 'cat $HOME/.bashrc'
 echo "--> docker run $THIRD_PARTY_IMAGE printenv:"
 docker run $THIRD_PARTY_IMAGE printenv | sort
 echo "--> docker run $THIRD_PARTY_IMAGE which uv"
@@ -35,6 +73,7 @@ do
 done
 cd $SAVE
 
-test_python_import "thrift"
+test_python_environment "root" "${PYTHON_IMPORTS[@]}"
+test_python_environment "non-root" "${PYTHON_IMPORTS[@]}"
 
 exit $EXIT_STATUS
